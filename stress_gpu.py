@@ -1,44 +1,53 @@
 import torch
 import time
 import sys
+import argparse
 
-def stress_gpu(duration_sec=60, matrix_size=10000):
+def stress_gpu(duration_sec=60, target_load=100, matrix_size=8000):
     """
-    Generates a heavy GPU load by performing large matrix multiplications.
+    Generates a GPU load by performing large matrix multiplications.
+    By pausing to hit a target_load %, it perfectly simulates an AI training model 
+    process that is bottlenecked by CPU data-loading.
     """
-    # 1. Check for CUDA
     if not torch.cuda.is_available():
         print("❌ CUDA not detected. Ensure you have an NVIDIA GPU and PyTorch with CUDA support.")
         return
 
     print(f"✅ GPU Detected: {torch.cuda.get_device_name(0)}")
-    print(f"🔥 Starting stress test for {duration_sec} seconds...")
+    print(f"🔥 Starting stress test for {duration_sec}s at {target_load}% target utilization...")
     
     device = torch.device("cuda")
     
     try:
-        # 2. Allocate Memory (VRAM usage)
-        # Creating large random matrices creates memory pressure
-        # 8000x8000 float32 matrix is approx 256MB. We create 3 (A, B, and Result)
         print(f"Allocating tensors ({matrix_size}x{matrix_size})...")
         x = torch.randn(matrix_size, matrix_size, device=device)
         y = torch.randn(matrix_size, matrix_size, device=device)
         
         start_time = time.time()
         end_time = start_time + duration_sec
+        last_print_time = start_time
         
-        # 3. Compute Loop (Load usage)
         while time.time() < end_time:
-            # Perform Matrix Multiplication (very computationally expensive)
+            step_start = time.perf_counter()
+            
+            # 1. GPU Compute Phase (Simulates PyTorch Forward/Backward Pass)
             _ = torch.matmul(x, y)
+            torch.cuda.synchronize() # Wait for GPU to finish
             
-            # Synchronize ensures the CPU waits for the GPU to finish the calculation
-            # before looping again. This keeps the GPU pinned at 100%.
-            torch.cuda.synchronize()
+            step_end = time.perf_counter()
+            work_duration = step_end - step_start
             
-            # Optional: Print a dot every second to show it's alive
-            sys.stdout.write(".")
-            sys.stdout.flush()
+            # 2. CPU Data-Loading Phase (Simulates bottleneck to hit target load)
+            if target_load < 100:
+                sleep_duration = work_duration * ((100.0 - target_load) / target_load)
+                if sleep_duration > 0:
+                    time.sleep(sleep_duration)
+            
+            # Print a dot every 1 second to show it's alive without spamming
+            if time.time() - last_print_time >= 1.0:
+                sys.stdout.write(".")
+                sys.stdout.flush()
+                last_print_time = time.time()
             
     except KeyboardInterrupt:
         print("\n\n🛑 Stress test stopped by user.")
@@ -49,7 +58,14 @@ def stress_gpu(duration_sec=60, matrix_size=10000):
     print("\n\n✅ Stress test complete. Check your monitor script for the history.")
 
 if __name__ == "__main__":
-    # Adjust matrix_size: 
-    # 8000 is mild (~1GB VRAM). 
-    # 15000 is heavy (~6GB VRAM).
-    stress_gpu(duration_sec=60, matrix_size=8000)
+    parser = argparse.ArgumentParser(description="GPU Stress Test Simulator")
+    parser.add_argument("--time", type=int, default=60, help="Duration in seconds (e.g., 60, 600)")
+    parser.add_argument("--load", type=int, default=100, help="Target GPU utilization percentage (e.g., 50, 70, 100)")
+    parser.add_argument("--size", type=int, default=8000, help="Matrix size for VRAM usage (8000=~1GB, 15000=~6GB)")
+    
+    args = parser.parse_args()
+    
+    # Ensure load is between 1 and 100
+    load = max(1, min(100, args.load))
+    
+    stress_gpu(duration_sec=args.time, target_load=load, matrix_size=args.size)
