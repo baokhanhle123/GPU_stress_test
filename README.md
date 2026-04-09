@@ -5,7 +5,8 @@ A simple PyTorch-based workflow to simulate heavy GPU workloads or an AI model's
 ### Features:
 - **Custom Target Utilization (%)**: It accurately simulates CPU data-loading bottlenecks typical in real-world ML workflows, allowing you to achieve targeted GPU utilization (e.g., `50%`, `70%`, `100%`) as reported by `nvidia-smi`.
 - **Custom Duration**: Run tests precisely for specified duration in seconds.
-- **Adjustable Memory**: Increase or decrease the size of the generated tensors for VRAM scaleability.
+- **Optional VRAM Fill Target**: Ask the script to hold a target percentage of total VRAM while leaving safe headroom for CUDA workspaces and system stability.
+- **Adjustable Compute Size**: Tune the matrix dimensions independently from the VRAM fill target.
 
 ---
 
@@ -26,8 +27,11 @@ python stress_gpu.py
 # Simulate an AI training workload holding at ~70% GPU util for 5 minutes (300s)
 python stress_gpu.py --time 300 --load 70
 
-# Run a Heavy VRAM usage load (~6GB) at 50% util for 2 minutes (120s)
-python stress_gpu.py --time 120 --load 50 --size 15000
+# Hold roughly 70% of total VRAM while keeping compute utilization high
+python stress_gpu.py --time 120 --load 100 --vram-percent 70
+
+# Increase the compute tensor size and still fill VRAM with safe headroom
+python stress_gpu.py --time 120 --load 50 --size 12000 --vram-percent 80
 ```
 
 ### Script Arguments
@@ -36,7 +40,10 @@ python stress_gpu.py --time 120 --load 50 --size 15000
 |-----------|------|---------|-------------|
 | `--time` | `int` | `60` | Duration of the stress test in seconds. |
 | `--load` | `int` | `100` | Target GPU utilization percentage (`1` to `100`). |
-| `--size` | `int` | `8000` | Matrix size that dictates VRAM usage (`8000` is ~1GB, `15000` is ~6GB). |
+| `--size` | `int` | `8000` | Matrix size for the compute tensors used in the matmul loop. |
+| `--vram-percent` | `int` | `None` | Optional target for total VRAM occupancy (`1` to `100`). The script reserves `max(512 MiB, 15% of total VRAM)` as safe headroom. |
 
 ## 📊 How it works
-To successfully simulate the behavior of a 70% model training load on `nvidia-smi`, this script computes mathematically complex calculations extremely fast using 100% of the SM cores, then uses `.sleep()` intervals to sit idle. This perfectly replicates the standard workload pattern of PyTorch waiting for a CPU thread to load the next dataset batch from disk.
+To successfully simulate the behavior of a 70% model training load on `nvidia-smi`, this script computes mathematically complex calculations extremely fast using 100% of the SM cores, then uses `.sleep()` intervals to sit idle. This replicates the standard workload pattern of PyTorch waiting for a CPU thread to load the next dataset batch from disk.
+
+When `--vram-percent` is provided, the script also allocates persistent CUDA `uint8` buffers in descending chunk sizes until it gets close to the requested VRAM occupancy. It measures VRAM using CUDA free/total memory so the result tracks `nvidia-smi` more closely than relying only on PyTorch tensor sizes.
